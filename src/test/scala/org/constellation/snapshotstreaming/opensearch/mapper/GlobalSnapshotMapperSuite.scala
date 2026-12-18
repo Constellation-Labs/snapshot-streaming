@@ -126,6 +126,7 @@ object GlobalSnapshotMapperSuite extends MutableIOSuite {
         None,
         None,
         None,
+        None,
         None
       )
 
@@ -178,6 +179,7 @@ object GlobalSnapshotMapperSuite extends MutableIOSuite {
         updatedBalances,
         SortedMap.empty,
         SortedMap.empty,
+        None,
         None,
         None,
         None,
@@ -251,6 +253,7 @@ object GlobalSnapshotMapperSuite extends MutableIOSuite {
         None,
         None,
         None,
+        None,
         None
       )
       snapshot <- incrementalGlobalSnapshot[IO](
@@ -305,7 +308,8 @@ object GlobalSnapshotMapperSuite extends MutableIOSuite {
       None,
       None,
       None,
-      None
+      None,
+        None
     )
 
     for {
@@ -390,7 +394,8 @@ object GlobalSnapshotMapperSuite extends MutableIOSuite {
       None,
       None,
       None,
-      None
+      None,
+        None
     )
 
     val newSnapshotInfo = GlobalSnapshotInfo(
@@ -410,7 +415,8 @@ object GlobalSnapshotMapperSuite extends MutableIOSuite {
       None,
       None,
       None,
-      None
+      None,
+        None
     )
     val hasher = hs.getCurrent
     val gsm = GlobalSnapshotMapper.make(sharedCfg)
@@ -461,7 +467,14 @@ object GlobalSnapshotMapperSuite extends MutableIOSuite {
     val address1 = key1.getPublic.toAddress
     val address2 = key2.getPublic.toAddress
 
-    val withdrawalTimeLimit = sharedCfg.delegatedStaking.withdrawalTimeLimit(sharedCfg.environment)
+    // The wait in force at the mapped snapshot's ordinal (dev turns the immediate-withdrawal gate on at ordinal 0).
+    val withdrawalTimeLimit = io.constellationnetwork.node.shared.infrastructure.snapshot.GlobalSnapshotAcceptanceManager
+      .delegatedStakeWithdrawalTimeLimitFor(
+        io.constellationnetwork.schema.SnapshotOrdinal.MinValue,
+        sharedCfg.fieldsAddedOrdinals.immediateDelegatedStakeWithdrawal
+          .getOrElse(sharedCfg.environment, io.constellationnetwork.schema.SnapshotOrdinal.unsafeApply(Long.MaxValue)),
+        sharedCfg.delegatedStaking.withdrawalTimeLimit(sharedCfg.environment)
+      )
 
     def buildDSW(
       address: Address,
@@ -515,7 +528,8 @@ object GlobalSnapshotMapperSuite extends MutableIOSuite {
       None,
       None,
       None,
-      None
+      None,
+        None
     )
 
     val newSnapshotInfo = GlobalSnapshotInfo(
@@ -535,13 +549,15 @@ object GlobalSnapshotMapperSuite extends MutableIOSuite {
       None,
       None,
       None,
-      None
+      None,
+        None
     )
     implicit val hasher = hs.getCurrent
     val gsm = GlobalSnapshotMapper.make(sharedCfg)
     for {
       result <- gsm.mapDelegatedStakingWithdrawals(
         Hash("SnapshotHash1"),
+        io.constellationnetwork.schema.SnapshotOrdinal.MinValue,
         newSnapshotInfo,
         Some(oldSnapshotInfo),
         hasher

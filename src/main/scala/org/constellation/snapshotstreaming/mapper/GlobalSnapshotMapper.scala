@@ -4,11 +4,14 @@ import cats.effect.Async
 import cats.syntax.all._
 import eu.timepit.refined.auto._
 import io.constellationnetwork.node.shared.config.types.SharedConfig
+import io.constellationnetwork.node.shared.infrastructure.snapshot.GlobalSnapshotAcceptanceManager
 import io.constellationnetwork.schema.delegatedStake.{
   DelegatedStakeRecord,
   PendingDelegatedStakeWithdrawal,
   UpdateDelegatedStake
 }
+import io.constellationnetwork.schema.SnapshotOrdinal
+import io.constellationnetwork.schema.epoch.EpochProgress
 import io.constellationnetwork.schema.round.RoundId
 import io.constellationnetwork.schema.{
   GlobalIncrementalSnapshot,
@@ -77,6 +80,7 @@ abstract class GlobalSnapshotMapper[F[_]: Async] extends SnapshotMapper[F, Globa
       )
       dsWithdrawsWithUpdates <- mapDelegatedStakingWithdrawals(
         globalSnapshot.hash,
+        globalSnapshot.ordinal,
         snapshotInfo,
         maybePrevSnapshotInfo,
         hasher
@@ -138,7 +142,16 @@ abstract class GlobalSnapshotMapper[F[_]: Async] extends SnapshotMapper[F, Globa
                                   (implicit hasher: Hasher[F]): F[Hash] =
     pendingWithdrawal.event.toHashed.map(_.hash)
 
-  def mapDelegatedStakingWithdraw(snapshotHash: Hash, isCompleted: Boolean)(
+  /** The withdrawal wait in force at `ordinal`: the configured limit, or 1 epoch from the immediate-withdrawal gate. */
+  private def withdrawalTimeLimitAt(ordinal: SnapshotOrdinal): EpochProgress =
+    GlobalSnapshotAcceptanceManager.delegatedStakeWithdrawalTimeLimitFor(
+      ordinal,
+      sharedCfg.fieldsAddedOrdinals.immediateDelegatedStakeWithdrawal
+        .getOrElse(sharedCfg.environment, SnapshotOrdinal.unsafeApply(Long.MaxValue)),
+      sharedCfg.delegatedStaking.withdrawalTimeLimit(sharedCfg.environment)
+    )
+
+  def mapDelegatedStakingWithdraw(snapshotHash: Hash, isCompleted: Boolean, withdrawalTimeLimit: EpochProgress)(
     pendingWithdrawal: PendingDelegatedStakeWithdrawal
   )(implicit hasher: Hasher[F]): F[DelegatedStakingWithdraw] =
     delegatedStakingWithdrawHash(pendingWithdrawal).map { dsHash =>
@@ -149,15 +162,14 @@ abstract class GlobalSnapshotMapper[F[_]: Async] extends SnapshotMapper[F, Globa
         dsHash.value,
         pendingWithdrawal.rewards.value,
         pendingWithdrawal.createdAt.value.value,
-        (pendingWithdrawal.createdAt |+| sharedCfg.delegatedStaking.withdrawalTimeLimit(
-          sharedCfg.environment
-        )).value.value,
+        (pendingWithdrawal.createdAt |+| withdrawalTimeLimit).value.value,
         isCompleted
       )
     }
 
   def mapDelegatedStakingWithdrawals(
     snapshotHash: Hash,
+    ordinal: SnapshotOrdinal,
     snapshotInfo: GlobalSnapshotInfo,
     maybePrevSnapshotInfo: Option[GlobalSnapshotInfo],
     hasher: Hasher[F]
@@ -179,7 +191,7 @@ abstract class GlobalSnapshotMapper[F[_]: Async] extends SnapshotMapper[F, Globa
     for {
       newPending <- currentPendingWithdrawals
         .filterNot(dsr => prePendingWithdrawalsStakeRefsSet.contains(dsr.event))
-        .traverse(mapDelegatedStakingWithdraw(snapshotHash, isCompleted = false))
+        .traverse(mapDelegatedStakingWithdraw(snapshotHash, isCompleted = false, withdrawalTimeLimitAt(ordinal)))
       completed <- prePendingWithdrawals
         .filterNot(dsr => currentPendingWithdrawalsStakeRefsSet.contains(dsr.event))
         .traverse(delegatedStakingWithdrawHash(_).map(_.value))
